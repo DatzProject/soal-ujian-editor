@@ -17,7 +17,7 @@ import * as XLSX from "xlsx"; // For XLSX file parsing
 
 // Replace with your deployed Google Apps Script Web App URL
 const scriptURL =
-  "https://script.google.com/macros/s/AKfycbw48m6jjq7a-FFPZHTLyoo9yBellqY6F0upr_jxzaYzbd96latLEGlmTwJThq3ne1B20A/exec";
+  "https://script.google.com/macros/s/AKfycbwKqfMdYw_IrTNOWtfyhcW6OUymSye3rQSo8isXj3dt0bJGt8dN6Xd1JP70Vi8H8qCzIQ/exec";
 
 interface QuizQuestion {
   id: string;
@@ -1335,6 +1335,15 @@ const ExamResults: React.FC = () => {
   const lastRowRef = useRef<number>(0);
   const verRef = useRef<string>("");
   const deletingRef = useRef<boolean>(false);
+  const editingRef = useRef<boolean>(false);
+  const [editForm, setEditForm] = useState<{
+    id: string;
+    ver: string;
+    nilai: string;
+    status: string;
+    jenis_ujian: string;
+  } | null>(null);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
@@ -1473,7 +1482,8 @@ const ExamResults: React.FC = () => {
       document.visibilityState === "visible" && document.hasFocus();
 
     const refreshIfActive = () => {
-      if (isActive() && !deletingRef.current) fetchExamResults();
+      if (isActive() && !deletingRef.current && !editingRef.current)
+        fetchExamResults();
     };
 
     refreshIfActive(); // muat pertama kali
@@ -1653,7 +1663,7 @@ const ExamResults: React.FC = () => {
           5000
         );
       })
-      .finally(() => {
+      .then(() => {
         deletingRef.current = false;
         setIsDeleting(null);
         lastRowRef.current = 0; // paksa muat ulang penuh agar sinkron dengan sheet
@@ -1732,6 +1742,90 @@ const ExamResults: React.FC = () => {
         console.error("Delete error:", error);
         setIsDeleting(null);
       });
+  };
+
+  const startEdit = (r: ExamResult) => {
+    editingRef.current = true;
+    setSelectedIds(new Set());
+    setEditForm({
+      id: r.id || "",
+      ver: verRef.current,
+      nilai: String(r.nilai),
+      status: r.status,
+      jenis_ujian: r.jenis_ujian,
+    });
+  };
+
+  const cancelEdit = () => {
+    editingRef.current = false;
+    setEditForm(null);
+  };
+
+  const saveEdit = async (r: ExamResult) => {
+    if (!editForm) return;
+    const nilai = Number(editForm.nilai);
+    if (editForm.nilai === "" || !(nilai >= 0 && nilai <= 100)) {
+      alert("Nilai harus antara 0 - 100");
+      return;
+    }
+
+    setIsSaving(true);
+    setNotification({
+      type: "loading",
+      message: "Menyimpan perubahan...",
+      show: true,
+    });
+
+    try {
+      // text/plain tanpa no-cors, agar balasan server bisa dibaca
+      const res = await fetch(scriptURL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "editExamResult",
+          ...editForm,
+          nilai,
+          nama: r.nama,
+          mata_pelajaran: r.mata_pelajaran,
+          bab_nama: r.bab_nama,
+        }),
+      });
+      const out = await res.json();
+      if (!out.success) throw new Error(out.message);
+
+      setExamResults((prev) =>
+        prev.map((x) =>
+          x.id === editForm.id
+            ? {
+                ...x,
+                nilai,
+                status: editForm.status,
+                jenis_ujian: editForm.jenis_ujian,
+              }
+            : x
+        )
+      );
+      setNotification({
+        type: "success",
+        message: "Data berhasil diperbarui!",
+        show: true,
+      });
+    } catch (err: any) {
+      setNotification({
+        type: "error",
+        message: `Gagal menyimpan: ${err.message}`,
+        show: true,
+      });
+    } finally {
+      setIsSaving(false);
+      cancelEdit();
+      lastRowRef.current = 0;
+      fetchExamResults();
+      setTimeout(
+        () => setNotification({ type: "", message: "", show: false }),
+        4000
+      );
+    }
   };
 
   const downloadPDF = (result: ExamResult, index: number) => {
@@ -2090,6 +2184,35 @@ const ExamResults: React.FC = () => {
                     </td>
                     <td className="py-2 px-4 border">
                       <div className="flex gap-2 items-center">
+                        {editForm && editForm.id === result.id ? (
+                          <>
+                            <button
+                              onClick={() => saveEdit(result)}
+                              disabled={isSaving}
+                              className="text-green-600 disabled:text-gray-400"
+                              title="Simpan"
+                            >
+                              <Save size={18} />
+                            </button>
+                            <button
+                              onClick={cancelEdit}
+                              disabled={isSaving}
+                              className="text-gray-500 disabled:text-gray-300"
+                              title="Batal"
+                            >
+                              ✕
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            onClick={() => startEdit(result)}
+                            disabled={isDeleting !== null || editForm !== null}
+                            className="text-blue-500 hover:text-blue-700 disabled:text-gray-400"
+                            title="Edit"
+                          >
+                            <Edit size={18} />
+                          </button>
+                        )}
                         {/* Tombol Download PDF */}
                         <button
                           onClick={() => downloadPDF(result, index)}
@@ -2140,36 +2263,85 @@ const ExamResults: React.FC = () => {
                       {result.mata_pelajaran}
                     </td>
                     <td className="py-2 px-4 border">{result.bab_nama}</td>
-                    <td className="py-2 px-4 border">{result.nilai}</td>
                     <td className="py-2 px-4 border">
-                      <span
-                        className={`px-2 py-1 rounded-full text-xs font-medium ${
-                          result.status === "Lulus"
-                            ? "bg-green-100 text-green-800"
-                            : result.status === "Tidak Lulus"
-                            ? "bg-red-100 text-red-800"
-                            : "bg-gray-100 text-gray-800"
-                        }`}
-                      >
-                        {result.status}
-                      </span>
+                      {editForm && editForm.id === result.id ? (
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={editForm.nilai}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, nilai: e.target.value })
+                          }
+                          className="w-20 p-1 border rounded"
+                        />
+                      ) : (
+                        result.nilai
+                      )}
+                    </td>
+                    <td className="py-2 px-4 border">
+                      {editForm && editForm.id === result.id ? (
+                        <select
+                          value={editForm.status}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, status: e.target.value })
+                          }
+                          className="p-1 border rounded"
+                        >
+                          <option value="Lulus">Lulus</option>
+                          <option value="Tidak Lulus">Tidak Lulus</option>
+                        </select>
+                      ) : (
+                        <span
+                          className={`px-2 py-1 rounded-full text-xs font-medium ${
+                            result.status === "Lulus"
+                              ? "bg-green-100 text-green-800"
+                              : result.status === "Tidak Lulus"
+                              ? "bg-red-100 text-red-800"
+                              : "bg-gray-100 text-gray-800"
+                          }`}
+                        >
+                          {result.status}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2 px-4 border">{result.persentase}%</td>
                     <td className="py-2 px-4 border">
                       {formatDate(result.timestamp)}
                     </td>
                     <td className="py-2 px-4 border">
-                      <span
-                        className={`px-2 py-1 rounded-full text-xs font-medium ${
-                          result.jenis_ujian === "UTAMA"
-                            ? "bg-blue-100 text-blue-800"
-                            : result.jenis_ujian === "REMEDIAL"
-                            ? "bg-yellow-100 text-yellow-800"
-                            : "bg-gray-100 text-gray-800"
-                        }`}
-                      >
-                        {result.jenis_ujian}
-                      </span>
+                      {editForm && editForm.id === result.id ? (
+                        <select
+                          value={editForm.jenis_ujian}
+                          onChange={(e) =>
+                            setEditForm({
+                              ...editForm,
+                              jenis_ujian: e.target.value,
+                            })
+                          }
+                          className="p-1 border rounded"
+                        >
+                          {Array.from(
+                            new Set(["UTAMA", "REMEDIAL", ...examTypes])
+                          ).map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span
+                          className={`px-2 py-1 rounded-full text-xs font-medium ${
+                            result.jenis_ujian === "UTAMA"
+                              ? "bg-blue-100 text-blue-800"
+                              : result.jenis_ujian === "REMEDIAL"
+                              ? "bg-yellow-100 text-yellow-800"
+                              : "bg-gray-100 text-gray-800"
+                          }`}
+                        >
+                          {result.jenis_ujian}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2 px-4 border">
                       {result.file_ujian ? (
@@ -3492,7 +3664,7 @@ const App: React.FC = () => {
           </Link>
           <Link
             to="/exam-results"
-            className="flex items-center gap-2 hover:underline"
+            className="flex itemsS-center gap-2 hover:underline"
           >
             <BarChart2 size={20} />
             Hasil Ujian
