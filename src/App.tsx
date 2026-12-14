@@ -2904,6 +2904,7 @@ const SHEET_NILAI_LIST = [
   { label: "IPAS", sheetParam: "NilaiIPAS" },
   { label: "B. Inggris", sheetParam: "NilaiBInggris" },
   { label: "Seni Musik", sheetParam: "NilaiSeniMusik" },
+  { label: "B. Daerah", sheetParam: "NilaiBDaerah" }, // tambahan
 ];
 
 const BAB_COLUMNS = [
